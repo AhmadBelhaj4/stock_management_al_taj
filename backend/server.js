@@ -37,6 +37,8 @@ app.use('/api/fournisseurs', require('./routes/fournisseurs'));
 app.use('/api/factures-vente', require('./routes/facturesVente'));
 app.use('/api/factures-achat', require('./routes/facturesAchat'));
 app.use('/api/settings', require('./routes/settings'));
+app.use('/api/variants', require('./routes/variants'));
+app.use('/api/inventaire', require('./routes/inventory'));
 
 // ── SPA Fallback (Serve React Frontend for any other GET page) ──
 app.use((req, res, next) => {

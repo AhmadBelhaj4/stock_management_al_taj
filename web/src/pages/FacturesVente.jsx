@@ -163,21 +163,14 @@ export default function FacturesVente() {
   }, []);
 
   const loadStatic = useCallback(async () => {
-    const [cl, pr, st] = await Promise.all([
+    const [cl, vr, st] = await Promise.all([
       api.get('/clients?active=true'),
-      api.get('/products'),
+      api.get('/variants'),
       api.get('/settings'),
     ]);
     setClients(cl.data.data);
+    setVariants(vr.data.data || []);
     setSettings(st.data.data);
-    const allVariants = [];
-    for (const p of pr.data.data) {
-      const r = await api.get(`/products/${p.id}`);
-      for (const v of r.data.data.variants || []) {
-        allVariants.push({ ...v, product_name: p.name });
-      }
-    }
-    setVariants(allVariants);
   }, []);
 
   const buildFilterParams = useCallback(() => {

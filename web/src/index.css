@@ -951,3 +951,37 @@ input:checked + .slider:before {
 .tva-fab:hover {
   transform: scale(1.06);
 }
+
+.inv-toast {
+  position: sticky;
+  top: 12px;
+  z-index: 200;
+}
+.inv-current-box {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  text-align: center;
+  margin-bottom: 16px;
+}
+.inv-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inv-mobile-cards {
+  display: none;
+}
+.inv-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+@media (max-width: 700px) {
+  .inv-desktop-table { display: none; }
+  .inv-mobile-cards { display: block; }
+}
