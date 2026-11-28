@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
+import TvaCalculatorModal from './components/TvaCalculatorModal';
 import Dashboard from './pages/Dashboard';
 import Categories from './pages/Categories';
 import Brands from './pages/Brands';
@@ -8,8 +10,11 @@ import Clients from './pages/Clients';
 import Fournisseurs from './pages/Fournisseurs';
 import FacturesVente from './pages/FacturesVente';
 import Inventaire from './pages/Inventaire';
+import CalculatriceTva from './pages/CalculatriceTva';
 
 export default function App() {
+  const [calcOpen, setCalcOpen] = useState(false);
+
   return (
     <BrowserRouter>
       <div className="app-layout">
@@ -25,9 +30,20 @@ export default function App() {
             <Route path="/factures-vente"   element={<FacturesVente />} />
             <Route path="/inventaire"       element={<Inventaire />} />
             <Route path="/factures-achat"   element={<Navigate to="/inventaire" replace />} />
+            <Route path="/calculatrice-tva" element={<CalculatriceTva />} />
           </Routes>
         </main>
       </div>
+      <button
+        type="button"
+        className="tva-fab"
+        aria-label="Calculatrice TVA"
+        title="Calculatrice TVA"
+        onClick={() => setCalcOpen(true)}
+      >
+        🧮
+      </button>
+      <TvaCalculatorModal open={calcOpen} onClose={() => setCalcOpen(false)} />
     </BrowserRouter>
   );
 }

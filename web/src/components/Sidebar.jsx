@@ -17,13 +17,18 @@ const navItems = [
     { to: '/factures-vente', label: 'Ventes',     icon: '🧾' },
     { to: '/inventaire',     label: 'Inventaire', icon: '📋' },
   ]},
+  { group: 'Outils', items: [
+    { to: '/calculatrice-tva', label: 'Calculatrice TVA', icon: '🧮' },
+  ]},
 ];
 
 export default function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-logo">
-        <h1>Al Taj</h1>
+        <div className="sidebar-logo-img-wrap">
+          <img src="/logo.jpg" alt="Al Taj" className="sidebar-logo-img" />
+        </div>
         <span>Stock Management</span>
       </div>
       <nav className="sidebar-nav">
