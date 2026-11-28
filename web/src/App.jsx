@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
 import Categories from './pages/Categories';
@@ -7,7 +7,7 @@ import Products from './pages/Products';
 import Clients from './pages/Clients';
 import Fournisseurs from './pages/Fournisseurs';
 import FacturesVente from './pages/FacturesVente';
-import FacturesAchat from './pages/FacturesAchat';
+import Inventaire from './pages/Inventaire';
 
 export default function App() {
   return (
@@ -23,7 +23,8 @@ export default function App() {
             <Route path="/clients"          element={<Clients />} />
             <Route path="/fournisseurs"     element={<Fournisseurs />} />
             <Route path="/factures-vente"   element={<FacturesVente />} />
-            <Route path="/factures-achat"   element={<FacturesAchat />} />
+            <Route path="/inventaire"       element={<Inventaire />} />
+            <Route path="/factures-achat"   element={<Navigate to="/inventaire" replace />} />
           </Routes>
         </main>
       </div>

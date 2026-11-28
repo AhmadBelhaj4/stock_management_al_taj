@@ -14,8 +14,8 @@ const navItems = [
     { to: '/fournisseurs', label: 'Fournisseurs',  icon: '🏭' },
   ]},
   { group: 'Facturation', items: [
-    { to: '/factures-vente', label: 'Ventes',   icon: '🧾' },
-    { to: '/factures-achat', label: 'Achats',   icon: '🛒' },
+    { to: '/factures-vente', label: 'Ventes',     icon: '🧾' },
+    { to: '/inventaire',     label: 'Inventaire', icon: '📋' },
   ]},
 ];
 

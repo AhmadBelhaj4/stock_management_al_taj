@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../api';
+import { fmtDT } from '../utils/money';
 
 export default function Dashboard() {
   const [stats, setStats] = useState(null);
@@ -52,7 +53,7 @@ export default function Dashboard() {
           { icon: '👥', label: 'Clients', value: stats.clients },
           { icon: '🏭', label: 'Fournisseurs', value: stats.fournisseurs },
           { icon: '🧾', label: 'Sales Invoices', value: stats.facturesVente },
-          { icon: '🛒', label: 'Purchase Invoices', value: stats.facturesAchat },
+          { icon: '📋', label: 'Inventaire entries', value: stats.facturesAchat },
           { icon: '⚠️', label: 'Unpaid Sales', value: stats.unpaidVente },
         ].map(s => (
           <div className="stat-card" key={s.label}>
@@ -67,16 +68,16 @@ export default function Dashboard() {
         <div className="card" style={{ padding: '20px 24px' }}>
           <div className="stat-label" style={{ marginBottom: 8 }}>💰 Total Revenue (TTC)</div>
           <div style={{ fontSize: '2rem', fontWeight: 700, color: 'var(--success)' }}>
-            {stats.totalRevenue.toFixed(2)} TND
+            {fmtDT(stats.totalRevenue)}
           </div>
           <div className="text-muted" style={{ marginTop: 4 }}>across {stats.facturesVente} sales invoices</div>
         </div>
         <div className="card" style={{ padding: '20px 24px' }}>
-          <div className="stat-label" style={{ marginBottom: 8 }}>🛒 Total Purchases (TTC)</div>
+          <div className="stat-label" style={{ marginBottom: 8 }}>📋 Total Inventaire (TTC)</div>
           <div style={{ fontSize: '2rem', fontWeight: 700, color: 'var(--accent)' }}>
-            {stats.totalPurchases.toFixed(2)} TND
+            {fmtDT(stats.totalPurchases)}
           </div>
-          <div className="text-muted" style={{ marginTop: 4 }}>across {stats.facturesAchat} purchase invoices</div>
+          <div className="text-muted" style={{ marginTop: 4 }}>across {stats.facturesAchat} inventaire entries</div>
         </div>
       </div>
     </div>
