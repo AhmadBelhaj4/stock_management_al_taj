@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { round3, fmt3, fmtDT, parseNum } from './money.js';
 import { computeInvoice } from './invoiceCalc.js';
 import { amountToFrenchWords } from './numberToFrench.js';
+import { buildInvoiceHTML } from './invoicePrint.js';
 
 describe('frontend money & invoiceCalc', () => {
   it('G-1: reproduces golden sample invoice (141.189 DT)', () => {
@@ -80,4 +81,48 @@ describe('amountToFrenchWords', () => {
       assert.equal(amountToFrenchWords(val), expected);
     });
   }
+});
+
+describe('invoicePrint stress cases', () => {
+  const base = {
+    id: 32,
+    numero: 'FAC-2026-000032',
+    date: '2026-07-17',
+    client_name: 'DOYIELD Tunisie',
+    total_ht: 117.806,
+    total_tax: 22.383,
+    total_ttc: 140.189,
+    timbre_fiscal: 1,
+    net_a_payer: 141.189,
+    tva_active: true,
+    tva_summary: [{ rate: 19, base: 117.806, amount: 22.383 }],
+    lines: [
+      {
+        reference: 'T1.5',
+        product_name: 'TIJANE',
+        size_value: 1.5,
+        size_unit: 'Lt',
+        quantity: 30,
+        unit_price_ht: 3.109,
+        tax_rate: 19,
+        line_total_ht: 93.27,
+      },
+    ],
+  };
+
+  it('omits BL row and M/F when absent, omits TVA table when off, and renders 40 lines', () => {
+    const h1 = buildInvoiceHTML(base);
+    assert.ok(h1.includes('141,189 DT'));
+    assert.ok(!h1.includes('class="bl-row"'));
+    assert.ok(!h1.includes('M/F'));
+
+    const hNoTva = buildInvoiceHTML({ ...base, tva_active: false, total_tax: 0, tva_summary: [] });
+    assert.ok(!hNoTva.includes('class="tva-table"'));
+
+    const h40 = buildInvoiceHTML({
+      ...base,
+      lines: Array.from({ length: 40 }, (_, i) => ({ ...base.lines[0], reference: `R${i}` })),
+    });
+    assert.equal((h40.match(/class="col-num"/g) || []).length, 40);
+  });
 });

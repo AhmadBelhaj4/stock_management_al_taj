@@ -121,9 +121,9 @@ export function buildInvoiceHTML(invoice, { logoUrl = '/logo.jpg', stampUrl = ''
   const stampHtml = stampUrl
     ? `<img src="${escapeHtml(stampUrl)}" alt="Cachet" class="stamp-img" />`
     : `<div class="stamp-box">
-        <div dir="rtl" class="stamp-ar-title">شركة التاج للتجارة بالجملة</div>
-        <div dir="rtl" class="stamp-ar-sub">تجارة المواد الغذائية و المياه المعدنية و الغازية بالجملة</div>
-        <div dir="rtl" class="stamp-ar-sub">طريق منزل شاكر كلم 3.5 صفاقس</div>
+        <div lang="ar" dir="rtl" class="stamp-ar-title">شركة التاج للتجارة بالجملة</div>
+        <div lang="ar" dir="rtl" class="stamp-ar-sub">تجارة المواد الغذائية و المياه المعدنية و الغازية بالجملة</div>
+        <div lang="ar" dir="rtl" class="stamp-ar-sub">طريق منزل شاكر كلم 3.5 صفاقس</div>
         <div class="stamp-lat">MF : 1936236D/N/M/000</div>
         <div class="stamp-lat">GSM: 20 952 859 - 44 181 088</div>
       </div>`;
@@ -364,6 +364,7 @@ export function buildInvoiceHTML(invoice, { logoUrl = '/logo.jpg', stampUrl = ''
       padding: 5px 8px;
       text-align: center;
       color: #2b2a6b;
+      font-family: Arial, Tahoma, 'Segoe UI', sans-serif;
       font-weight: 700;
       font-size: 9px;
       line-height: 1.3;
@@ -487,8 +488,41 @@ export function buildInvoiceHTML(invoice, { logoUrl = '/logo.jpg', stampUrl = ''
 export function printHTML(html, title) {
   const win = window.open('', '_blank');
   if (!win) {
-    alert('Please allow popups to print');
-    return;
+    // Fallback: hidden iframe print
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+
+      const prevTitle = document.title;
+      if (title) document.title = title;
+
+      const doc = iframe.contentWindow?.document;
+      if (!doc) throw new Error('Iframe unavailable');
+      doc.open();
+      doc.write(html);
+      doc.close();
+
+      const cleanup = () => {
+        document.title = prevTitle;
+        setTimeout(() => iframe.remove(), 500);
+      };
+      window.addEventListener('afterprint', cleanup, { once: true });
+      setTimeout(() => {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+        setTimeout(cleanup, 2000);
+      }, 300);
+      return;
+    } catch {
+      alert('Please allow popups to print / save as PDF');
+      return;
+    }
   }
   win.document.open();
   win.document.write(html);

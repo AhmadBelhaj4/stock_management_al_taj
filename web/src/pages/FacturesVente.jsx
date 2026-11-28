@@ -158,6 +158,7 @@ export default function FacturesVente() {
   const [lines, setLines] = useState([emptyLine()]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [createdToast, setCreatedToast] = useState(null); // newly created invoice for quick print
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedClient(clientSearch.trim()), 300);
@@ -346,7 +347,8 @@ export default function FacturesVente() {
         }),
       };
       if (modal === 'add') {
-        await api.post('/factures-vente', payload);
+        const res = await api.post('/factures-vente', payload);
+        setCreatedToast(res.data.data);
       } else {
         await api.put(`/factures-vente/${modal.facture.id}`, payload);
       }
@@ -465,6 +467,18 @@ export default function FacturesVente() {
           <button className="btn btn-primary" onClick={openAdd}>＋ New Invoice</button>
         </div>
       </div>
+
+      {createdToast && (
+        <div className="alert alert-success flex items-center" style={{ justifyContent: 'space-between', gap: 12 }}>
+          <span>Facture <b>{createdToast.numero}</b> créée ({fmtDT(createdToast.net_a_payer)})</span>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => printInvoiceObj(createdToast)}>
+              🖨 Print / Save as PDF
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCreatedToast(null)}>✕</button>
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: detail ? '1fr 440px' : '1fr', gap: 20 }}>
         <div className="card">
@@ -598,7 +612,7 @@ export default function FacturesVente() {
                           <div className="flex gap-2">
                             <button className="btn btn-ghost btn-sm" onClick={() => openEdit(f)}>Edit</button>
                             <button className="btn btn-danger btn-sm" onClick={() => remove(f)}>Del</button>
-                            <button className="btn btn-ghost btn-sm" onClick={() => printRow(f)} title="Print">🖨</button>
+                            <button className="btn btn-ghost btn-sm" onClick={() => printRow(f)} title="Print / Save as PDF">🖨 Print / Save as PDF</button>
                           </div>
                         </td>
                       </tr>
@@ -619,7 +633,7 @@ export default function FacturesVente() {
                 {detail.bl_reference && <div className="text-muted" style={{ fontSize: '0.78rem' }}>BL: {detail.bl_reference}</div>}
               </div>
               <span className={`badge ${STATUS_COLORS[detail.payment_status]}`}>{detail.payment_status}</span>
-              <button className="btn btn-ghost btn-sm" onClick={() => printInvoiceObj(detail)} title="Print invoice">🖨️</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => printInvoiceObj(detail)} title="Print / Save as PDF">🖨 Print / Save as PDF</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setDetail(null)}>✕</button>
             </div>
             <table style={{ marginBottom: 12 }}>
