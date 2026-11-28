@@ -226,8 +226,14 @@ exports.getAll = async (req, res, next) => {
       params.push(`%${client.trim().toLowerCase()}%`);
     }
     if (payment_status) {
-      conditions.push('fv.payment_status = ?');
-      params.push(payment_status);
+      const statuses = String(payment_status).split(',').map(s => s.trim()).filter(Boolean);
+      if (statuses.length === 1) {
+        conditions.push('fv.payment_status = ?');
+        params.push(statuses[0]);
+      } else if (statuses.length > 1) {
+        conditions.push(`fv.payment_status IN (${statuses.map(() => '?').join(',')})`);
+        params.push(...statuses);
+      }
     }
     if (from) {
       conditions.push('fv.date >= ?');

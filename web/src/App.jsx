@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import TvaCalculatorModal from './components/TvaCalculatorModal';
@@ -14,6 +14,12 @@ import CalculatriceTva from './pages/CalculatriceTva';
 
 export default function App() {
   const [calcOpen, setCalcOpen] = useState(false);
+
+  useEffect(() => {
+    const handler = () => setCalcOpen(true);
+    window.addEventListener('open-tva-calc', handler);
+    return () => window.removeEventListener('open-tva-calc', handler);
+  }, []);
 
   return (
     <BrowserRouter>

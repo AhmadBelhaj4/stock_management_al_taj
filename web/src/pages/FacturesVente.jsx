@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../api';
 import { computeInvoice } from '../utils/invoiceCalc';
 import { buildInvoiceHTML, printHTML } from '../utils/invoicePrint';
@@ -128,14 +129,21 @@ export default function FacturesVente() {
   const [settingsError, setSettingsError] = useState('');
   const [settingsSaving, setSettingsSaving] = useState(false);
 
-  // Filters
-  const [dateMode, setDateMode] = useState('all'); // 'all' | 'day' | 'range'
-  const [dayDate, setDayDate] = useState(todayYmd());
-  const [fromDate, setFromDate] = useState(todayYmd());
-  const [toDate, setToDate] = useState(todayYmd());
+  // Filters (initialized from URL query if present)
+  const [searchParams] = useSearchParams();
+  const initFrom = searchParams.get('from') || '';
+  const initTo = searchParams.get('to') || '';
+  const initClientId = searchParams.get('client_id') || '';
+  const initStatus = searchParams.get('payment_status') || '';
+
+  const [dateMode, setDateMode] = useState(() => (initFrom && initTo && initFrom === initTo ? 'day' : initFrom || initTo ? 'range' : 'all'));
+  const [dayDate, setDayDate] = useState(() => (initFrom && initFrom === initTo ? initFrom : todayYmd()));
+  const [fromDate, setFromDate] = useState(() => initFrom || todayYmd());
+  const [toDate, setToDate] = useState(() => initTo || todayYmd());
+  const [clientIdFilter, setClientIdFilter] = useState(initClientId);
   const [clientSearch, setClientSearch] = useState('');
   const [debouncedClient, setDebouncedClient] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(initStatus);
 
   // Form
   const [form, setForm] = useState({
@@ -182,10 +190,11 @@ export default function FacturesVente() {
       if (fromDate) params.set('from', fromDate);
       if (toDate) params.set('to', toDate);
     }
+    if (clientIdFilter) params.set('client_id', clientIdFilter);
     if (debouncedClient) params.set('client', debouncedClient);
     if (statusFilter) params.set('payment_status', statusFilter);
     return params.toString();
-  }, [dateMode, dayDate, fromDate, toDate, debouncedClient, statusFilter]);
+  }, [dateMode, dayDate, fromDate, toDate, clientIdFilter, debouncedClient, statusFilter]);
 
   const loadFactures = useCallback(async () => {
     const qs = buildFilterParams();
@@ -431,6 +440,7 @@ export default function FacturesVente() {
 
   const clearFilters = () => {
     setDateMode('all');
+    setClientIdFilter('');
     setClientSearch('');
     setDebouncedClient('');
     setStatusFilter('');
