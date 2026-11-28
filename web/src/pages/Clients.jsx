@@ -1,5 +1,18 @@
 import { useEffect, useState } from 'react';
 import api from '../api';
+import { fmtDT, toMillimes, fromMillimes } from '../utils/money';
+
+const STATUS_COLORS = { paid: 'badge-success', unpaid: 'badge-danger', partial: 'badge-warning' };
+
+function formatDateLocal(raw) {
+  if (!raw) return '';
+  if (typeof raw === 'string') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw.trim());
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  }
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? String(raw) : d.toLocaleDateString('fr-FR');
+}
 
 const emptyForm = { name: '', phone: '', address: '', matricule_fiscal: '' };
 
@@ -29,6 +42,35 @@ export default function Clients() {
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Client invoices modal
+  const [invModal, setInvModal] = useState(null); // null | client
+  const [invRows, setInvRows] = useState([]);
+  const [invSummary, setInvSummary] = useState({ count: 0, net_a_payer: 0, total_paid: 0, total_remaining: 0 });
+  const [invLoading, setInvLoading] = useState(false);
+  const [invFrom, setInvFrom] = useState('');
+  const [invTo, setInvTo] = useState('');
+
+  const loadClientInvoices = async (client, from = invFrom, to = invTo) => {
+    setInvLoading(true);
+    try {
+      const params = new URLSearchParams({ client_id: String(client.id) });
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const r = await api.get(`/factures-vente?${params.toString()}`);
+      setInvRows(r.data.data || []);
+      if (r.data.summary) setInvSummary(r.data.summary);
+    } finally {
+      setInvLoading(false);
+    }
+  };
+
+  const openInvoices = item => {
+    setInvFrom('');
+    setInvTo('');
+    setInvModal(item);
+    loadClientInvoices(item, '', '');
+  };
 
   const load = () => {
     setLoading(true);
@@ -89,7 +131,7 @@ export default function Clients() {
         visible.length === 0 ? <div className="empty-state"><div className="empty-icon">👥</div><p>No clients found</p></div> : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Name</th><th>Phone</th><th>Address</th><th>Matricule</th><th>Status</th><th style={{width:130}}>Actions</th></tr></thead>
+              <thead><tr><th>Name</th><th>Phone</th><th>Address</th><th>Matricule</th><th>Status</th><th style={{width:210}}>Actions</th></tr></thead>
               <tbody>
                 {visible.map(item => (
                   <tr key={item.id}>
@@ -100,6 +142,7 @@ export default function Clients() {
                     <td><span className={`badge ${item.is_active ? 'badge-success' : 'badge-neutral'}`}>{item.is_active ? 'Active' : 'Inactive'}</span></td>
                     <td>
                       <div className="flex gap-2">
+                        <button className="btn btn-ghost btn-sm" onClick={() => openInvoices(item)}>Factures</button>
                         <button className="btn btn-ghost btn-sm" onClick={() => openEdit(item)}>Edit</button>
                         <button className={`btn btn-sm ${item.is_active ? 'btn-danger' : 'btn-ghost'}`} onClick={() => toggleActive(item)}>
                           {item.is_active ? 'Deactivate' : 'Activate'}
@@ -138,6 +181,119 @@ export default function Clients() {
             </div>
           </div>
         </Modal>
+      )}
+
+      {invModal && (
+        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setInvModal(null)}>
+          <div className="modal modal-xl">
+            <div className="modal-header">
+              <span className="modal-title">Factures — {invModal.name}</span>
+              <button className="modal-close" onClick={() => setInvModal(null)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <div className="flex items-center gap-2" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
+                <input
+                  className="form-input"
+                  style={{ width: 155 }}
+                  type="date"
+                  value={invFrom}
+                  onChange={e => {
+                    const v = e.target.value;
+                    setInvFrom(v);
+                    const nextTo = invTo && v > invTo ? v : invTo;
+                    if (nextTo !== invTo) setInvTo(nextTo);
+                    loadClientInvoices(invModal, v, nextTo);
+                  }}
+                />
+                <span className="text-muted">→</span>
+                <input
+                  className="form-input"
+                  style={{ width: 155 }}
+                  type="date"
+                  min={invFrom || undefined}
+                  value={invTo}
+                  onChange={e => {
+                    const v = e.target.value;
+                    setInvTo(v);
+                    loadClientInvoices(invModal, invFrom, v);
+                  }}
+                />
+                {(invFrom || invTo) && (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      setInvFrom('');
+                      setInvTo('');
+                      loadClientInvoices(invModal, '', '');
+                    }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="stats-grid" style={{ marginBottom: 16 }}>
+                <div className="stat-card">
+                  <div className="stat-label">Invoices</div>
+                  <div className="stat-value">{invSummary.count}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Total Purchased (Net)</div>
+                  <div className="stat-value" style={{ fontSize: '1.25rem', color: 'var(--accent)' }}>{fmtDT(invSummary.net_a_payer)}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Total Paid</div>
+                  <div className="stat-value" style={{ fontSize: '1.25rem', color: 'var(--success)' }}>{fmtDT(invSummary.total_paid)}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Remaining</div>
+                  <div className="stat-value" style={{ fontSize: '1.25rem', color: invSummary.total_remaining > 0 ? 'var(--danger)' : undefined }}>
+                    {fmtDT(invSummary.total_remaining)}
+                  </div>
+                </div>
+              </div>
+
+              {invLoading ? (
+                <div className="loading-wrap"><div className="spinner" /> Loading…</div>
+              ) : invRows.length === 0 ? (
+                <div className="empty-state"><div className="empty-icon">🧾</div><p>No invoices for this client</p></div>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>N°</th>
+                        <th>Date</th>
+                        <th>HT</th>
+                        <th>Net à payer</th>
+                        <th>Status</th>
+                        <th>Paid</th>
+                        <th>Remaining</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invRows.map(r => {
+                        const net = r.net_a_payer !== undefined ? r.net_a_payer : r.total_ttc;
+                        const rem = fromMillimes(Math.max(0, toMillimes(net) - toMillimes(r.amount_paid)));
+                        return (
+                          <tr key={r.id}>
+                            <td style={{ fontWeight: 600 }}>{r.numero || `#${r.id}`}</td>
+                            <td className="text-muted">{formatDateLocal(r.date)}</td>
+                            <td>{fmtDT(r.total_ht)}</td>
+                            <td style={{ fontWeight: 600 }}>{fmtDT(net)}</td>
+                            <td><span className={`badge ${STATUS_COLORS[r.payment_status]}`}>{r.payment_status}</span></td>
+                            <td>{fmtDT(r.amount_paid)}</td>
+                            <td style={{ color: rem > 0 ? 'var(--danger)' : undefined }}>{fmtDT(rem)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
