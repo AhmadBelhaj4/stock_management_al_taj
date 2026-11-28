@@ -5,7 +5,7 @@
   "scripts": {
     "build": "npm --prefix web run build",
     "start": "npm --prefix web run build && npm --prefix backend start",
-    "dev": "npm --prefix web run build && npm --prefix backend dev",
+    "dev": "npm --prefix web run build && npm --prefix backend run dev",
     "dev:watch": "concurrently -n \"BACKEND,FRONTEND\" -c \"cyan.bold,magenta.bold\" \"npm --prefix backend run dev\" \"npm --prefix web run dev\"",
     "backend": "npm --prefix backend run dev",
     "web": "npm --prefix web run dev"
