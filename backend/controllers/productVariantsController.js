@@ -1,6 +1,82 @@
 const pool = require('../db');
 const path = require('path');
 const fs = require('fs');
+const { round3, ttcToHt, htToTtc } = require('../utils/money');
+
+function parseVariantInput(body) {
+  const {
+    reference,
+    size_value,
+    size_unit,
+    purchase_price_ttc,
+    selling_price_ttc,
+    purchase_price_ht,
+    selling_price_ht,
+    tax_rate,
+    stock_quantity,
+    photo_path,
+  } = body;
+
+  const taxRate = tax_rate !== undefined && tax_rate !== null && tax_rate !== '' ? Number(tax_rate) : 19;
+  if (!Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
+    return { error: 'tax_rate must be between 0 and 100' };
+  }
+
+  const stockQty =
+    stock_quantity !== undefined && stock_quantity !== null && stock_quantity !== ''
+      ? Number(stock_quantity)
+      : 0;
+  if (!Number.isInteger(stockQty) || stockQty < 0) {
+    return { error: 'stock_quantity must be an integer >= 0' };
+  }
+
+  let pTtc = 0;
+  let pHt = 0;
+  if (purchase_price_ttc !== undefined && purchase_price_ttc !== null && purchase_price_ttc !== '') {
+    pTtc = round3(purchase_price_ttc);
+    if (!Number.isFinite(Number(purchase_price_ttc)) || pTtc < 0) {
+      return { error: 'purchase_price_ttc must be >= 0' };
+    }
+    pHt = ttcToHt(pTtc, taxRate);
+  } else if (purchase_price_ht !== undefined && purchase_price_ht !== null && purchase_price_ht !== '') {
+    pHt = round3(purchase_price_ht);
+    if (!Number.isFinite(Number(purchase_price_ht)) || pHt < 0) {
+      return { error: 'purchase_price_ht must be >= 0' };
+    }
+    pTtc = htToTtc(pHt, taxRate);
+  }
+
+  let sTtc = 0;
+  let sHt = 0;
+  if (selling_price_ttc !== undefined && selling_price_ttc !== null && selling_price_ttc !== '') {
+    sTtc = round3(selling_price_ttc);
+    if (!Number.isFinite(Number(selling_price_ttc)) || sTtc < 0) {
+      return { error: 'selling_price_ttc must be >= 0' };
+    }
+    sHt = ttcToHt(sTtc, taxRate);
+  } else if (selling_price_ht !== undefined && selling_price_ht !== null && selling_price_ht !== '') {
+    sHt = round3(selling_price_ht);
+    if (!Number.isFinite(Number(selling_price_ht)) || sHt < 0) {
+      return { error: 'selling_price_ht must be >= 0' };
+    }
+    sTtc = htToTtc(sHt, taxRate);
+  }
+
+  return {
+    data: {
+      reference: reference ? String(reference).trim() : null,
+      size_value: size_value !== undefined && size_value !== '' ? size_value : null,
+      size_unit: size_unit ? String(size_unit).trim() : null,
+      purchase_price_ht: pHt,
+      purchase_price_ttc: pTtc,
+      selling_price_ht: sHt,
+      selling_price_ttc: sTtc,
+      tax_rate: taxRate,
+      stock_quantity: stockQty,
+      photo_path: photo_path !== undefined ? (photo_path || null) : null,
+    },
+  };
+}
 
 // GET /api/products/:productId/variants — list all variants for a product
 exports.getAll = async (req, res, next) => {
@@ -34,10 +110,13 @@ exports.getOne = async (req, res, next) => {
 // POST /api/products/:productId/variants — create a variant
 exports.create = async (req, res, next) => {
   try {
-    const { size_value, size_unit, purchase_price_ht, selling_price_ht, tax_rate, stock_quantity, photo_path } = req.body;
+    const parsed = parseVariantInput(req.body);
+    if (parsed.error) {
+      return res.status(400).json({ success: false, error: parsed.error });
+    }
+    const v = parsed.data;
     const product_id = req.params.productId;
 
-    // Verify the product exists
     const [product] = await pool.query('SELECT id FROM products WHERE id = ?', [product_id]);
     if (product.length === 0) {
       return res.status(404).json({ success: false, error: 'Product not found' });
@@ -45,17 +124,21 @@ exports.create = async (req, res, next) => {
 
     const [result] = await pool.query(
       `INSERT INTO product_variants
-       (product_id, size_value, size_unit, purchase_price_ht, selling_price_ht, tax_rate, stock_quantity, photo_path)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (product_id, reference, size_value, size_unit, purchase_price_ht, purchase_price_ttc,
+        selling_price_ht, selling_price_ttc, tax_rate, stock_quantity, photo_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         product_id,
-        size_value || null,
-        size_unit || null,
-        purchase_price_ht || 0,
-        selling_price_ht || 0,
-        tax_rate !== undefined ? tax_rate : 19.00,
-        stock_quantity || 0,
-        photo_path || null,
+        v.reference,
+        v.size_value,
+        v.size_unit,
+        v.purchase_price_ht,
+        v.purchase_price_ttc,
+        v.selling_price_ht,
+        v.selling_price_ttc,
+        v.tax_rate,
+        v.stock_quantity,
+        v.photo_path,
       ]
     );
 
@@ -69,21 +152,31 @@ exports.create = async (req, res, next) => {
 // PUT /api/products/:productId/variants/:id — update a variant
 exports.update = async (req, res, next) => {
   try {
-    const { size_value, size_unit, purchase_price_ht, selling_price_ht, tax_rate, stock_quantity, photo_path } = req.body;
+    const parsed = parseVariantInput(req.body);
+    if (parsed.error) {
+      return res.status(400).json({ success: false, error: parsed.error });
+    }
+    const v = parsed.data;
 
     const [result] = await pool.query(
       `UPDATE product_variants
-       SET size_value = ?, size_unit = ?, purchase_price_ht = ?, selling_price_ht = ?,
-           tax_rate = ?, stock_quantity = ?, photo_path = ?
+       SET reference = ?, size_value = ?, size_unit = ?,
+           purchase_price_ht = ?, purchase_price_ttc = ?,
+           selling_price_ht = ?, selling_price_ttc = ?,
+           tax_rate = ?, stock_quantity = ?,
+           photo_path = COALESCE(?, photo_path)
        WHERE id = ? AND product_id = ?`,
       [
-        size_value || null,
-        size_unit || null,
-        purchase_price_ht || 0,
-        selling_price_ht || 0,
-        tax_rate !== undefined ? tax_rate : 19.00,
-        stock_quantity || 0,
-        photo_path || null,
+        v.reference,
+        v.size_value,
+        v.size_unit,
+        v.purchase_price_ht,
+        v.purchase_price_ttc,
+        v.selling_price_ht,
+        v.selling_price_ttc,
+        v.tax_rate,
+        v.stock_quantity,
+        v.photo_path,
         req.params.id,
         req.params.productId,
       ]
@@ -138,24 +231,20 @@ exports.uploadPhoto = async (req, res, next) => {
   try {
     const id = req.params.id;
 
-    // Verify variant belongs to this product
     const [rows] = await pool.query(
       'SELECT id, photo_path FROM product_variants WHERE id = ? AND product_id = ?',
       [id, req.params.productId]
     );
     if (rows.length === 0) {
-      // multer already saved the file — clean it up before returning 404
       if (req.file) fs.unlink(req.file.path, () => {});
       return res.status(404).json({ success: false, error: 'Variant not found' });
     }
 
-    // Delete old photo file from disk if one exists
     if (rows[0].photo_path) {
       const oldPath = path.join(__dirname, '..', rows[0].photo_path);
-      fs.unlink(oldPath, () => {}); // silent — file may have been manually removed
+      fs.unlink(oldPath, () => {});
     }
 
-    // Store relative path (e.g. uploads/variants/variant_3_....jpg)
     const relativePath = path.join('uploads', 'variants', req.file.filename).replace(/\\/g, '/');
 
     await pool.query(
@@ -187,11 +276,9 @@ exports.deletePhoto = async (req, res, next) => {
       return res.status(404).json({ success: false, error: 'This variant has no photo' });
     }
 
-    // Remove file from disk
     const filePath = path.join(__dirname, '..', rows[0].photo_path);
     fs.unlink(filePath, () => {});
 
-    // Clear photo_path in DB
     await pool.query('UPDATE product_variants SET photo_path = NULL WHERE id = ?', [id]);
 
     res.json({ success: true, message: 'Photo removed' });

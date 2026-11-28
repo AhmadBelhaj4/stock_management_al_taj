@@ -1,11 +1,31 @@
 const pool = require('../db');
+const { round3, toMillimes, htToTtc } = require('../utils/money');
+const { computeInvoice, buildTvaSummaryFromLines } = require('../utils/invoiceCalc');
 
-// ─── POST /api/factures-achat — Create a purchase invoice ───────────
+function resolvePayment(paymentStatus, amountPaid, totalDue) {
+  const status = paymentStatus || 'unpaid';
+  if (!['paid', 'unpaid', 'partial'].includes(status)) {
+    return { error: 'Invalid payment_status' };
+  }
+  if (status === 'paid') {
+    return { status, amountPaid: round3(totalDue) };
+  }
+  if (status === 'unpaid') {
+    return { status, amountPaid: 0 };
+  }
+  const paid = round3(amountPaid);
+  if (!Number.isFinite(Number(amountPaid)) || paid <= 0 || toMillimes(paid) > toMillimes(totalDue)) {
+    return { error: 'For partial payment, amount_paid must be > 0 and <= total_ttc' };
+  }
+  return { status, amountPaid: paid };
+}
+
+// ─── POST /api/factures-achat — Create a purchase/inventaire entry ──
 exports.create = async (req, res, next) => {
   const conn = await pool.getConnection();
   try {
     const { fournisseur_id, payment_status, amount_paid, lines, tva_active } = req.body;
-    const isTvaActive = tva_active !== false;
+    const isTvaActive = tva_active !== false && tva_active !== 0 && tva_active !== 'false';
 
     if (!fournisseur_id) return res.status(400).json({ success: false, error: 'fournisseur_id is required' });
     if (!lines || !Array.isArray(lines) || lines.length === 0) {
@@ -14,16 +34,16 @@ exports.create = async (req, res, next) => {
 
     await conn.beginTransaction();
 
-    // Process each line — NO stock check needed (purchases add stock)
-    const processedLines = [];
+    const rawLines = [];
     for (const line of lines) {
-      if (!line.variant_id || !line.quantity || line.quantity <= 0) {
+      const qty = Number(line.quantity);
+      if (!line.variant_id || !Number.isInteger(qty) || qty <= 0) {
         await conn.rollback();
-        return res.status(400).json({ success: false, error: 'Each line needs variant_id and quantity > 0' });
+        return res.status(400).json({ success: false, error: 'Each line needs variant_id and integer quantity > 0' });
       }
 
       const [variants] = await conn.query(
-        'SELECT id, purchase_price_ht, tax_rate FROM product_variants WHERE id = ? FOR UPDATE',
+        'SELECT id, purchase_price_ttc, purchase_price_ht, tax_rate FROM product_variants WHERE id = ? FOR UPDATE',
         [line.variant_id]
       );
       if (variants.length === 0) {
@@ -32,44 +52,63 @@ exports.create = async (req, res, next) => {
       }
 
       const variant = variants[0];
-      const unit_price_ht = line.unit_price_ht !== undefined ? Number(line.unit_price_ht) : Number(variant.purchase_price_ht);
-      const tax_rate = isTvaActive ? Number(variant.tax_rate) : 0;
-      const line_total_ht = line.quantity * unit_price_ht;
-      const line_total_ttc = line_total_ht * (1 + tax_rate / 100);
+      let unitPriceTtc;
+      if (line.unit_price_ttc !== undefined && line.unit_price_ttc !== null && line.unit_price_ttc !== '') {
+        unitPriceTtc = Number(line.unit_price_ttc);
+      } else if (line.unit_price_ht !== undefined && line.unit_price_ht !== null && line.unit_price_ht !== '') {
+        unitPriceTtc = htToTtc(line.unit_price_ht, variant.tax_rate);
+      } else {
+        unitPriceTtc = Number(variant.purchase_price_ttc);
+      }
 
-      processedLines.push({
+      if (!Number.isFinite(unitPriceTtc) || unitPriceTtc < 0) {
+        await conn.rollback();
+        return res.status(400).json({ success: false, error: 'unit_price_ttc must be >= 0' });
+      }
+
+      rawLines.push({
         variant_id: line.variant_id,
-        quantity: line.quantity,
-        unit_price_ht,
-        tax_rate,
-        line_total_ht: Math.round(line_total_ht * 100) / 100,
-        line_total_ttc: Math.round(line_total_ttc * 100) / 100,
+        quantity: qty,
+        unit_price_ttc: unitPriceTtc,
+        tax_rate: Number(variant.tax_rate),
       });
     }
 
-    // Calculate header totals
-    const total_ht = processedLines.reduce((sum, l) => sum + l.line_total_ht, 0);
-    const total_ttc = processedLines.reduce((sum, l) => sum + l.line_total_ttc, 0);
-    const total_tax = Math.round((total_ttc - total_ht) * 100) / 100;
+    const calc = computeInvoice(rawLines, { tvaActive: isTvaActive, timbre: 0 });
+    const pay = resolvePayment(payment_status, amount_paid, calc.total_ttc);
+    if (pay.error) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, error: pay.error });
+    }
 
-    // Insert invoice header
     const [headerResult] = await conn.query(
       `INSERT INTO factures_achat (fournisseur_id, total_ht, total_tax, total_ttc, payment_status, amount_paid, tva_active)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [fournisseur_id, total_ht, total_tax, total_ttc, payment_status || 'unpaid', amount_paid || 0, isTvaActive]
+      [fournisseur_id, calc.total_ht, calc.total_tax, calc.total_ttc, pay.status, pay.amountPaid, isTvaActive]
     );
     const factureId = headerResult.insertId;
 
-    // Insert lines and INCREMENT stock
-    for (const pl of processedLines) {
+    for (let i = 0; i < rawLines.length; i++) {
+      const rl = rawLines[i];
+      const cl = calc.lines[i];
       await conn.query(
-        `INSERT INTO facture_achat_lignes (facture_id, variant_id, quantity, unit_price_ht, tax_rate, line_total_ht, line_total_ttc)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [factureId, pl.variant_id, pl.quantity, pl.unit_price_ht, pl.tax_rate, pl.line_total_ht, pl.line_total_ttc]
+        `INSERT INTO facture_achat_lignes
+         (facture_id, variant_id, quantity, unit_price_ht, unit_price_ttc, tax_rate, line_total_ht, line_total_ttc)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          factureId,
+          rl.variant_id,
+          rl.quantity,
+          cl.unit_price_ht,
+          cl.unit_price_ttc,
+          cl.tax_rate,
+          cl.line_total_ht,
+          cl.line_total_ttc,
+        ]
       );
       await conn.query(
         'UPDATE product_variants SET stock_quantity = stock_quantity + ? WHERE id = ?',
-        [pl.quantity, pl.variant_id]
+        [rl.quantity, rl.variant_id]
       );
     }
 
@@ -88,7 +127,7 @@ exports.create = async (req, res, next) => {
   }
 };
 
-// ─── GET /api/factures-achat — List all purchase invoices ───────────
+// ─── GET /api/factures-achat — List all purchase/inventaire entries ─
 exports.getAll = async (req, res, next) => {
   try {
     let sql = `SELECT fa.*, f.name AS fournisseur_name
@@ -107,7 +146,7 @@ exports.getAll = async (req, res, next) => {
     }
 
     if (conditions.length > 0) sql += ' WHERE ' + conditions.join(' AND ');
-    sql += ' ORDER BY fa.date DESC';
+    sql += ' ORDER BY fa.date DESC, fa.id DESC';
 
     const [rows] = await pool.query(sql, params);
     res.json({ success: true, data: rows });
@@ -116,7 +155,7 @@ exports.getAll = async (req, res, next) => {
   }
 };
 
-// ─── GET /api/factures-achat/:id — Get one invoice with lines ───────
+// ─── GET /api/factures-achat/:id — Get one entry with lines ─────────
 exports.getOne = async (req, res, next) => {
   try {
     const invoice = await getFullInvoice(req.params.id);
@@ -129,62 +168,70 @@ exports.getOne = async (req, res, next) => {
   }
 };
 
-// ─── PUT /api/factures-achat/:id — Full edit (restore → re-apply) ───
+// ─── PUT /api/factures-achat/:id — Edit (B1-safe) ───────────────────
 exports.update = async (req, res, next) => {
   const conn = await pool.getConnection();
   try {
     const { fournisseur_id, payment_status, amount_paid, lines, tva_active } = req.body;
-    const isTvaActive = tva_active !== false;
     const factureId = req.params.id;
+    const hasLines = lines !== undefined;
+
+    if (hasLines && (!Array.isArray(lines) || lines.length === 0)) {
+      return res.status(400).json({ success: false, error: 'At least one line is required' });
+    }
 
     await conn.beginTransaction();
 
-    // Verify invoice exists
-    const [existing] = await conn.query('SELECT id, fournisseur_id FROM factures_achat WHERE id = ? FOR UPDATE', [factureId]);
+    const [existing] = await conn.query(
+      'SELECT id, fournisseur_id, tva_active, total_ttc, payment_status, amount_paid FROM factures_achat WHERE id = ? FOR UPDATE',
+      [factureId]
+    );
     if (existing.length === 0) {
       await conn.rollback();
       return res.status(404).json({ success: false, error: 'Invoice not found' });
     }
+    const cur = existing[0];
 
-    // Fetch existing lines and REVERSE stock (decrease, since purchase originally increased)
-    const [oldLines] = await conn.query('SELECT variant_id, quantity FROM facture_achat_lignes WHERE facture_id = ?', [factureId]);
+    if (hasLines) {
+      const isTvaActive = tva_active !== undefined
+        ? (tva_active !== false && tva_active !== 0 && tva_active !== 'false')
+        : Boolean(cur.tva_active);
 
-    // Before reversing, check that no variant would go below zero
-    for (const ol of oldLines) {
-      const [variants] = await conn.query(
-        'SELECT stock_quantity FROM product_variants WHERE id = ? FOR UPDATE',
-        [ol.variant_id]
-      );
-      if (variants.length > 0 && variants[0].stock_quantity < ol.quantity) {
-        await conn.rollback();
-        return res.status(409).json({
-          success: false,
-          error: `Cannot edit: reversing variant ${ol.variant_id} would cause negative stock (current: ${variants[0].stock_quantity}, need to remove: ${ol.quantity})`,
-        });
-      }
-    }
+      const [oldLines] = await conn.query('SELECT variant_id, quantity FROM facture_achat_lignes WHERE facture_id = ?', [factureId]);
 
-    for (const ol of oldLines) {
-      await conn.query(
-        'UPDATE product_variants SET stock_quantity = stock_quantity - ? WHERE id = ?',
-        [ol.quantity, ol.variant_id]
-      );
-    }
-
-    // Delete old lines
-    await conn.query('DELETE FROM facture_achat_lignes WHERE facture_id = ?', [factureId]);
-
-    // If new lines are provided, insert them and increment stock
-    if (lines && Array.isArray(lines) && lines.length > 0) {
-      const processedLines = [];
-      for (const line of lines) {
-        if (!line.variant_id || !line.quantity || line.quantity <= 0) {
+      for (const ol of oldLines) {
+        const [variants] = await conn.query(
+          'SELECT stock_quantity FROM product_variants WHERE id = ? FOR UPDATE',
+          [ol.variant_id]
+        );
+        if (variants.length > 0 && variants[0].stock_quantity < ol.quantity) {
           await conn.rollback();
-          return res.status(400).json({ success: false, error: 'Each line needs variant_id and quantity > 0' });
+          return res.status(409).json({
+            success: false,
+            error: `Cannot edit: reversing variant ${ol.variant_id} would cause negative stock (current: ${variants[0].stock_quantity}, need to remove: ${ol.quantity})`,
+          });
+        }
+      }
+
+      for (const ol of oldLines) {
+        await conn.query(
+          'UPDATE product_variants SET stock_quantity = stock_quantity - ? WHERE id = ?',
+          [ol.quantity, ol.variant_id]
+        );
+      }
+
+      await conn.query('DELETE FROM facture_achat_lignes WHERE facture_id = ?', [factureId]);
+
+      const rawLines = [];
+      for (const line of lines) {
+        const qty = Number(line.quantity);
+        if (!line.variant_id || !Number.isInteger(qty) || qty <= 0) {
+          await conn.rollback();
+          return res.status(400).json({ success: false, error: 'Each line needs variant_id and integer quantity > 0' });
         }
 
         const [variants] = await conn.query(
-          'SELECT id, purchase_price_ht, tax_rate FROM product_variants WHERE id = ? FOR UPDATE',
+          'SELECT id, purchase_price_ttc, purchase_price_ht, tax_rate FROM product_variants WHERE id = ? FOR UPDATE',
           [line.variant_id]
         );
         if (variants.length === 0) {
@@ -193,51 +240,94 @@ exports.update = async (req, res, next) => {
         }
 
         const variant = variants[0];
-        const unit_price_ht = line.unit_price_ht !== undefined ? Number(line.unit_price_ht) : Number(variant.purchase_price_ht);
-        const tax_rate = isTvaActive ? Number(variant.tax_rate) : 0;
-        const line_total_ht = line.quantity * unit_price_ht;
-        const line_total_ttc = line_total_ht * (1 + tax_rate / 100);
+        let unitPriceTtc;
+        if (line.unit_price_ttc !== undefined && line.unit_price_ttc !== null && line.unit_price_ttc !== '') {
+          unitPriceTtc = Number(line.unit_price_ttc);
+        } else if (line.unit_price_ht !== undefined && line.unit_price_ht !== null && line.unit_price_ht !== '') {
+          unitPriceTtc = htToTtc(line.unit_price_ht, variant.tax_rate);
+        } else {
+          unitPriceTtc = Number(variant.purchase_price_ttc);
+        }
 
-        processedLines.push({
+        if (!Number.isFinite(unitPriceTtc) || unitPriceTtc < 0) {
+          await conn.rollback();
+          return res.status(400).json({ success: false, error: 'unit_price_ttc must be >= 0' });
+        }
+
+        rawLines.push({
           variant_id: line.variant_id,
-          quantity: line.quantity,
-          unit_price_ht,
-          tax_rate,
-          line_total_ht: Math.round(line_total_ht * 100) / 100,
-          line_total_ttc: Math.round(line_total_ttc * 100) / 100,
+          quantity: qty,
+          unit_price_ttc: unitPriceTtc,
+          tax_rate: Number(variant.tax_rate),
         });
       }
 
-      const total_ht = processedLines.reduce((sum, l) => sum + l.line_total_ht, 0);
-      const total_ttc = processedLines.reduce((sum, l) => sum + l.line_total_ttc, 0);
-      const total_tax = Math.round((total_ttc - total_ht) * 100) / 100;
+      const calc = computeInvoice(rawLines, { tvaActive: isTvaActive, timbre: 0 });
+      const pay = resolvePayment(
+        payment_status !== undefined ? payment_status : cur.payment_status,
+        amount_paid !== undefined ? amount_paid : cur.amount_paid,
+        calc.total_ttc
+      );
+      if (pay.error) {
+        await conn.rollback();
+        return res.status(400).json({ success: false, error: pay.error });
+      }
 
-      for (const pl of processedLines) {
+      for (let i = 0; i < rawLines.length; i++) {
+        const rl = rawLines[i];
+        const cl = calc.lines[i];
         await conn.query(
-          `INSERT INTO facture_achat_lignes (facture_id, variant_id, quantity, unit_price_ht, tax_rate, line_total_ht, line_total_ttc)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [factureId, pl.variant_id, pl.quantity, pl.unit_price_ht, pl.tax_rate, pl.line_total_ht, pl.line_total_ttc]
+          `INSERT INTO facture_achat_lignes
+           (facture_id, variant_id, quantity, unit_price_ht, unit_price_ttc, tax_rate, line_total_ht, line_total_ttc)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            factureId,
+            rl.variant_id,
+            rl.quantity,
+            cl.unit_price_ht,
+            cl.unit_price_ttc,
+            cl.tax_rate,
+            cl.line_total_ht,
+            cl.line_total_ttc,
+          ]
         );
         await conn.query(
           'UPDATE product_variants SET stock_quantity = stock_quantity + ? WHERE id = ?',
-          [pl.quantity, pl.variant_id]
+          [rl.quantity, rl.variant_id]
         );
       }
 
       await conn.query(
-        `UPDATE factures_achat SET fournisseur_id = ?, total_ht = ?, total_tax = ?, total_ttc = ?,
-         payment_status = ?, amount_paid = ?, tva_active = ? WHERE id = ?`,
-        [fournisseur_id || existing[0].fournisseur_id, total_ht, total_tax, total_ttc,
-         payment_status || 'unpaid', amount_paid || 0, isTvaActive, factureId]
+        `UPDATE factures_achat
+         SET fournisseur_id = ?, total_ht = ?, total_tax = ?, total_ttc = ?,
+             payment_status = ?, amount_paid = ?, tva_active = ?
+         WHERE id = ?`,
+        [
+          fournisseur_id || cur.fournisseur_id,
+          calc.total_ht,
+          calc.total_tax,
+          calc.total_ttc,
+          pay.status,
+          pay.amountPaid,
+          isTvaActive,
+          factureId,
+        ]
       );
     } else {
+      // Header-only update: never touch lines, stock, or totals
+      const nextStatus = payment_status !== undefined ? payment_status : cur.payment_status;
+      const nextAmount = amount_paid !== undefined ? amount_paid : cur.amount_paid;
+      const pay = resolvePayment(nextStatus, nextAmount, cur.total_ttc);
+      if (pay.error) {
+        await conn.rollback();
+        return res.status(400).json({ success: false, error: pay.error });
+      }
+
       await conn.query(
-        `UPDATE factures_achat SET fournisseur_id = COALESCE(?, fournisseur_id),
-         payment_status = COALESCE(?, payment_status), amount_paid = COALESCE(?, amount_paid),
-         tva_active = COALESCE(?, tva_active)
+        `UPDATE factures_achat
+         SET fournisseur_id = ?, payment_status = ?, amount_paid = ?
          WHERE id = ?`,
-        [fournisseur_id || null, payment_status || null, amount_paid !== undefined ? amount_paid : null,
-         tva_active !== undefined ? tva_active : null, factureId]
+        [fournisseur_id || cur.fournisseur_id, pay.status, pay.amountPaid, factureId]
       );
     }
 
@@ -267,7 +357,6 @@ exports.remove = async (req, res, next) => {
       return res.status(404).json({ success: false, error: 'Invoice not found' });
     }
 
-    // Check that reversing stock won't go negative for any variant
     const [lines] = await conn.query('SELECT variant_id, quantity FROM facture_achat_lignes WHERE facture_id = ?', [factureId]);
     for (const line of lines) {
       const [variants] = await conn.query(
@@ -283,15 +372,13 @@ exports.remove = async (req, res, next) => {
       }
     }
 
-    // Decrease stock (reverse the purchase)
     for (const line of lines) {
       await conn.query(
         'UPDATE product_variants SET stock_quantity = stock_quantity - ? WHERE id = ?',
-        [line.quantity, line.variant_id]
+        [line.variant_id ? line.quantity : 0, line.variant_id]
       );
     }
 
-    // Delete invoice (lines cascade)
     await conn.query('DELETE FROM factures_achat WHERE id = ?', [factureId]);
 
     await conn.commit();
@@ -316,7 +403,7 @@ async function getFullInvoice(factureId) {
   if (headers.length === 0) return null;
 
   const [lines] = await pool.query(
-    `SELECT fal.*, p.name AS product_name, pv.size_value, pv.size_unit
+    `SELECT fal.*, p.name AS product_name, pv.size_value, pv.size_unit, pv.reference
      FROM facture_achat_lignes fal
      JOIN product_variants pv ON fal.variant_id = pv.id
      JOIN products p ON pv.product_id = p.id
@@ -325,5 +412,6 @@ async function getFullInvoice(factureId) {
     [factureId]
   );
 
-  return { ...headers[0], lines };
+  const tva_summary = buildTvaSummaryFromLines(lines, Boolean(headers[0].tva_active));
+  return { ...headers[0], tva_summary, lines };
 }
