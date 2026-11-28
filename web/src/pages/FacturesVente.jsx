@@ -302,9 +302,21 @@ export default function FacturesVente() {
   };
 
   const save = async () => {
+    if (saving) return;
     if (!form.client_id) return setError('Client is required');
     const validLines = lines.filter(l => l.variant_id && Number(l.quantity) > 0);
     if (!validLines.length) return setError('At least one line required');
+
+    for (const l of validLines) {
+      const v = variants.find(x => String(x.id) === String(l.variant_id));
+      const qty = Number(l.quantity);
+      if (!Number.isInteger(qty) || qty <= 0) {
+        return setError('Quantity must be a positive integer');
+      }
+      if (modal === 'add' && v && qty > Number(v.stock_quantity)) {
+        return setError(`Insufficient stock for ${variantLabel(v)} (requested ${qty}, available ${v.stock_quantity})`);
+      }
+    }
 
     const timbreVal = parseNum(form.timbre_fiscal);
     if (!Number.isFinite(timbreVal) || timbreVal < 0) {
@@ -316,8 +328,8 @@ export default function FacturesVente() {
     try {
       const payload = {
         client_id: Number(form.client_id),
-        date: form.date,
-        bl_reference: form.bl_reference,
+        date: form.date || undefined,
+        ...(form.bl_reference.trim() ? { bl_reference: form.bl_reference.trim() } : {}),
         payment_status: form.payment_status,
         amount_paid: form.payment_status === 'paid' ? calcPreview.net_a_payer : parseNum(form.amount_paid) || 0,
         tva_active: form.tva_active,
@@ -343,7 +355,7 @@ export default function FacturesVente() {
         setDetail(r.data.data);
       }
     } catch (e) {
-      setError(e.response?.data?.error || 'Error');
+      setError(e.response?.data?.error || e.message || 'Error');
     } finally {
       setSaving(false);
     }
